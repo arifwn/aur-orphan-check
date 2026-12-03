@@ -4,6 +4,13 @@
 # Flags packages that are exposed to the "orphan takeover" malware vector:
 #   ORPHANED : still on AUR but has no maintainer (can be adopted by anyone)
 #   VANISHED : installed but no longer present on AUR (name can be re-registered)
+#   DROPPED  : installed from an official repo that has since dropped it, and
+#              not on AUR (the AUR helper treats it as foreign, so anyone who
+#              registers the name on AUR becomes its upgrade source)
+#
+# Informational: packages installed from an official repo that are now provided
+# by an AUR package of the same name with a pending upgrade (this run replaces
+# the signed repo build with an AUR build).
 #
 # Also resolves the dependencies (depends, makedepends, checkdepends) of every
 # installed AUR package with a pending upgrade. Any dependency that is neither
@@ -126,13 +133,44 @@ def dep_name(dep):
     return re.split(r"[<>=]", dep, maxsplit=1)[0]
 
 
+def local_info(names):
+    """Packager and signature status of installed packages, from pacman -Qi."""
+    info, cur = {}, None
+    r = subprocess.run(["pacman", "-Qi", *names], capture_output=True, text=True)
+    for line in r.stdout.splitlines():
+        key, sep, val = line.partition(":")
+        if not sep:
+            continue
+        key, val = key.strip(), val.strip()
+        if key == "Name":
+            cur = info.setdefault(val, {})
+        elif cur is not None and key in ("Packager", "Validated By"):
+            cur[key] = val
+    return info
+
+
+local = local_info(queried)
+
+
+def repo_built(n):
+    # Packages installed from a sync repo are signature-verified; local
+    # makepkg builds (AUR) show "Validated By: None".
+    return "Signature" in local.get(n, {}).get("Validated By", "")
+
+
 found = rpc_info(queried)
 orphaned = sorted(n for n, r in found.items() if not r.get("Maintainer"))
-vanished = sorted(p for p in queried if p not in found)
+missing = [p for p in queried if p not in found]
+# Not on AUR, but originally installed from an official repo that dropped it.
+dropped = sorted(p for p in missing if repo_built(p))
+vanished = sorted(p for p in missing if not repo_built(p))
 
 # Walk the build deps of pending upgrades down to anything new from AUR.
 pending = sorted(n for n, r in found.items()
                  if newer(r["Version"], installed[n]))
+# Formerly official, now provided by an AUR package of the same name with a
+# pending upgrade: this run replaces the signed repo build with an AUR build.
+moved_to_aur = sorted(n for n in pending if repo_built(n))
 new_deps = {}      # AUR name -> RPC result
 needed_by = {}     # dep name -> set of packages that pull it in
 unresolved = set()
@@ -182,6 +220,14 @@ if vanished:
     print("\033[1;33m== VANISHED from AUR (name re-registration risk) ==\033[0m")
     for p in vanished:
         print(f"  {p}")
+if dropped:
+    print("\033[1;33m== DROPPED from official repos, not on AUR (name can be registered) ==\033[0m")
+    for p in dropped:
+        print(f"  {p}  (packaged by {local[p].get('Packager', '?')})")
+if moved_to_aur:
+    print("== Formerly official, now from AUR (this upgrade replaces the repo build) ==")
+    for p in moved_to_aur:
+        print(f"  {p} [{found[p]['Maintainer']}]")
 if new_orphaned:
     print("\033[1;31m== NEW DEP ORPHANED on AUR (would be built this run) ==\033[0m")
     for p in new_orphaned:
@@ -199,13 +245,14 @@ if version_mismatch:
     for p in sorted(version_mismatch):
         print(f"  {version_mismatch[p]}  (needed by {parents(p)})")
 
-ok = len(queried) - len(orphaned) - len(vanished)
+ok = len(queried) - len(orphaned) - len(vanished) - len(dropped)
 print(f"\nqueried={len(queried)} maintained={ok} "
       f"orphaned={len(orphaned)} vanished={len(vanished)} "
+      f"dropped={len(dropped)} moved_to_aur={len(moved_to_aur)} "
       f"pending={len(pending)} new_deps={len(new_deps)} "
       f"new_orphaned={len(new_orphaned)} unresolved={len(unresolved)}")
 
-bad = orphaned or vanished or new_orphaned or unresolved
+bad = orphaned or vanished or dropped or new_orphaned or unresolved
 if not bad:
     print("\033[1;32mAll installed and incoming AUR packages have active maintainers. Clean.\033[0m")
 

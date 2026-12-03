@@ -22,6 +22,11 @@ For every installed foreign package (`pacman -Qm`, excluding `*-debug`):
 |---|---|
 | **ORPHANED** | Still on AUR but has no maintainer. Anyone can adopt it. |
 | **VANISHED** | Installed, but no longer on AUR. The name can be re-registered. |
+| **DROPPED** | Installed from an official repo that has since dropped it, and not on AUR. AUR helpers treat it as foreign, so whoever registers the name on AUR becomes its upgrade source. |
+| Formerly official, now from AUR | Informational: installed from an official repo, now provided by an AUR package of the same name with a pending upgrade. This run replaces the signed repo build with an AUR build. |
+
+Repo-installed packages are told apart from local AUR builds by
+`Validated By: Signature` in `pacman -Qi` (makepkg builds show `None`).
 
 For every installed AUR package with a pending upgrade, it walks the build
 dependencies (`depends`, `makedepends`, `checkdepends`) recursively and finds
@@ -63,19 +68,19 @@ aur-orphan-check
 Exit codes:
 
 - `0` clean
-- `1` exposure found (orphaned, vanished, new orphaned dep, or unresolved dep)
+- `1` exposure found (orphaned, vanished, dropped, new orphaned dep, or unresolved dep)
 - `2` error (missing tool, AUR RPC failure)
 
 Example output:
 
 ```
-== VANISHED from AUR (name re-registration risk) ==
-  libwpe
-  wpebackend-fdo
+== DROPPED from official repos, not on AUR (name can be registered) ==
+  libwpe  (packaged by Jan Alexander Steffens (heftig) <heftig@archlinux.org>)
+  wpebackend-fdo  (packaged by Jan Alexander Steffens (heftig) <heftig@archlinux.org>)
 == New AUR deps that would be built (maintained) ==
   lib32-portaudio [nikooozzz]  (needed by lib32-openal)
 
-queried=67 maintained=65 orphaned=0 vanished=2 pending=15 new_deps=1 new_orphaned=0 unresolved=0
+queried=67 maintained=65 orphaned=0 vanished=0 dropped=2 moved_to_aur=0 pending=15 new_deps=1 new_orphaned=0 unresolved=0
 ```
 
 ## Run it automatically before upgrades
@@ -114,7 +119,7 @@ The same pattern works for `paru`.
 
 ## Handling findings
 
-- **Vanished or orphaned, and nothing needs it:** check with
+- **Vanished, dropped or orphaned, and nothing needs it:** check with
   `pacman -Qi <pkg>` (`Required By`) and remove it with `pacman -Rns`.
 - **Vanished but still needed:** the package may have moved to the official
   repos under the same or a new name, or been replaced. Look it up before
